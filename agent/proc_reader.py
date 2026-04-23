@@ -71,3 +71,89 @@ def parse_proc_meminfo(content: str) -> dict:
         "used_pct": round(used_pct, 1),
         "swap_pct": round(swap_pct, 1),
     }
+
+
+def parse_proc_net_dev(content: str) -> dict:
+    """Parse /proc/net/dev content and return per-interface network stats.
+    Returns dict keyed by interface name (excluding 'lo')."""
+    result = {}
+    for line in content.strip().splitlines():
+        if ":" not in line or line.strip().startswith("Inter") or line.strip().startswith("face"):
+            continue
+        iface, data = line.split(":", 1)
+        iface = iface.strip()
+        if iface == "lo":
+            continue
+        parts = data.split()
+        result[iface] = {
+            "rx_bytes": int(parts[0]),
+            "rx_packets": int(parts[1]),
+            "rx_errors": int(parts[2]),
+            "tx_bytes": int(parts[8]),
+            "tx_packets": int(parts[9]),
+            "tx_errors": int(parts[10]),
+        }
+    return result
+
+
+def parse_proc_processes(proc_path: str = "/proc") -> dict:
+    """Scan /proc/<pid>/ directories and return process summary."""
+    processes = []
+    zombie_count = 0
+    total_count = 0
+
+    for entry in os.listdir(proc_path):
+        if not entry.isdigit():
+            continue
+
+        pid = int(entry)
+        stat_path = os.path.join(proc_path, entry, "stat")
+        status_path = os.path.join(proc_path, entry, "status")
+
+        try:
+            with open(stat_path) as f:
+                stat_content = f.read()
+            with open(status_path) as f:
+                status_content = f.read()
+        except (FileNotFoundError, PermissionError):
+            continue
+
+        total_count += 1
+
+        comm_start = stat_content.index("(")
+        comm_end = stat_content.rindex(")")
+        name = stat_content[comm_start + 1 : comm_end]
+        fields_after_comm = stat_content[comm_end + 2 :].split()
+        state = fields_after_comm[0]
+
+        if state == "Z":
+            zombie_count += 1
+
+        utime = int(fields_after_comm[11])
+        stime = int(fields_after_comm[12])
+        cpu_time = utime + stime
+
+        mem_kb = 0
+        for line in status_content.splitlines():
+            if line.startswith("VmRSS:"):
+                mem_kb = int(line.split()[1])
+                break
+
+        processes.append({
+            "pid": pid,
+            "name": name,
+            "cpu_time": cpu_time,
+            "mem_kb": mem_kb,
+        })
+
+    processes.sort(key=lambda p: p["cpu_time"], reverse=True)
+    top_cpu = [
+        {"pid": p["pid"], "name": p["name"], "cpu_pct": p["cpu_time"]}
+        for p in processes[:10]
+    ]
+
+    return {
+        "count": total_count,
+        "zombies": zombie_count,
+        "top_cpu": top_cpu,
+    }

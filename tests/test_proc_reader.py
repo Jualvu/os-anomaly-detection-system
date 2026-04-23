@@ -1,5 +1,5 @@
 import pytest
-from agent.proc_reader import parse_proc_stat, calculate_cpu_percent
+from agent.proc_reader import parse_proc_stat, calculate_cpu_percent, parse_proc_net_dev, parse_proc_processes
 
 
 PROC_STAT_SAMPLE_1 = """\
@@ -34,7 +34,7 @@ def test_calculate_cpu_percent():
     assert abs(total - 100.0) < 1.0
 
 
-from agent.proc_reader import parse_proc_meminfo
+from agent.proc_reader import parse_proc_meminfo, parse_proc_net_dev, parse_proc_processes
 
 
 PROC_MEMINFO_SAMPLE = """\
@@ -55,3 +55,49 @@ def test_parse_proc_meminfo():
     assert 0 <= result["swap_pct"] <= 100
     assert result["used_pct"] == pytest.approx(44.9, abs=1)
     assert result["swap_pct"] == pytest.approx(9.4, abs=1)
+
+
+PROC_NET_DEV_SAMPLE = """\
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:  162338      636    0    0    0     0          0         0   162338      636    0    0    0     0       0          0
+  eth0: 1024000     7654    2    0    0     0          0         0   512000     5432    1    0    0     0       0          0
+"""
+
+
+def test_parse_proc_net_dev():
+    result = parse_proc_net_dev(PROC_NET_DEV_SAMPLE)
+    assert "eth0" in result
+    assert result["eth0"]["rx_bytes"] == 1024000
+    assert result["eth0"]["tx_bytes"] == 512000
+    assert result["eth0"]["rx_errors"] == 2
+    assert result["eth0"]["tx_errors"] == 1
+    assert "lo" not in result
+
+
+def test_parse_proc_processes(tmp_path):
+    """Test process parsing using a mock /proc directory structure."""
+    pid1 = tmp_path / "1"
+    pid1.mkdir()
+    (pid1 / "stat").write_text(
+        "1 (systemd) S 0 1 1 0 -1 4194560 "
+        "100 200 0 0 500 100 0 0 20 0 1 0 1 10000000 2000 18446744073709551615"
+    )
+    (pid1 / "status").write_text(
+        "Name:\tsystemd\nState:\tS (sleeping)\nVmRSS:\t10240 kB\n"
+    )
+
+    pid2 = tmp_path / "2"
+    pid2.mkdir()
+    (pid2 / "stat").write_text(
+        "2 (defunct) Z 1 2 1 0 -1 0 "
+        "0 0 0 0 0 0 0 0 20 0 1 0 2 0 0 18446744073709551615"
+    )
+    (pid2 / "status").write_text("Name:\tdefunct\nState:\tZ (zombie)\nVmRSS:\t0 kB\n")
+
+    result = parse_proc_processes(str(tmp_path))
+    assert result["count"] == 2
+    assert result["zombies"] == 1
+    assert len(result["top_cpu"]) >= 1
+    assert result["top_cpu"][0]["name"] == "systemd"
+    assert result["top_cpu"][0]["pid"] == 1
