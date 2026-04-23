@@ -5,6 +5,36 @@ import time
 import socket
 from datetime import datetime, timezone
 
+PROC_PATH = "/proc"
+CPU_SAMPLE_INTERVAL = 1
+
+
+def _read_file(path: str) -> str:
+    """Read a file and return its contents."""
+    with open(path) as f:
+        return f.read()
+
+
+def collect_metrics() -> dict:
+    """Collect all system metrics from /proc. Returns a single JSON-ready dict."""
+    stat1 = parse_proc_stat(_read_file("/proc/stat"))
+    time.sleep(CPU_SAMPLE_INTERVAL)
+    stat2 = parse_proc_stat(_read_file("/proc/stat"))
+    cpu = calculate_cpu_percent(stat1, stat2)
+
+    memory = parse_proc_meminfo(_read_file("/proc/meminfo"))
+    processes = parse_proc_processes(PROC_PATH)
+    network = parse_proc_net_dev(_read_file("/proc/net/dev"))
+
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "hostname": socket.gethostname(),
+        "cpu": cpu,
+        "memory": memory,
+        "processes": processes,
+        "network": network,
+    }
+
 
 def parse_proc_stat(content: str) -> dict:
     """Parse /proc/stat content and return raw CPU jiffies."""

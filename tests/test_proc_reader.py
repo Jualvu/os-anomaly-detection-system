@@ -101,3 +101,58 @@ def test_parse_proc_processes(tmp_path):
     assert len(result["top_cpu"]) >= 1
     assert result["top_cpu"][0]["name"] == "systemd"
     assert result["top_cpu"][0]["pid"] == 1
+
+
+from unittest.mock import patch
+from agent.proc_reader import collect_metrics
+
+
+def test_collect_metrics(tmp_path):
+    """Test the full metric collection pipeline."""
+    stat_content_1 = "cpu  100 0 50 800 10 0 5 0 0 0\n"
+    stat_content_2 = "cpu  200 0 80 850 10 0 5 0 0 0\n"
+    meminfo_content = (
+        "MemTotal:        8167948 kB\n"
+        "MemFree:         1024000 kB\n"
+        "MemAvailable:    4500000 kB\n"
+        "SwapTotal:       2097148 kB\n"
+        "SwapFree:        1900000 kB\n"
+    )
+    net_dev_content = (
+        "Inter-|   Receive                                                |  Transmit\n"
+        " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+        "  eth0: 1024000 7654 0 0 0 0 0 0 512000 5432 0 0 0 0 0 0\n"
+    )
+
+    # Create mock /proc structure for processes
+    pid1 = tmp_path / "1"
+    pid1.mkdir()
+    (pid1 / "stat").write_text(
+        "1 (init) S 0 1 1 0 -1 0 0 0 0 0 100 50 0 0 20 0 1 0 1 10000000 2000 18446744073709551615"
+    )
+    (pid1 / "status").write_text("Name:\tinit\nState:\tS\nVmRSS:\t5120 kB\n")
+
+    read_calls = {
+        "/proc/stat": iter([stat_content_1, stat_content_2]),
+        "/proc/meminfo": iter([meminfo_content]),
+        "/proc/net/dev": iter([net_dev_content]),
+    }
+
+    def mock_read(path):
+        if path in read_calls:
+            return next(read_calls[path])
+        raise FileNotFoundError(path)
+
+    with patch("agent.proc_reader._read_file", side_effect=mock_read):
+        with patch("agent.proc_reader.PROC_PATH", str(tmp_path)):
+            with patch("agent.proc_reader.CPU_SAMPLE_INTERVAL", 0):
+                result = collect_metrics()
+
+    assert "timestamp" in result
+    assert "hostname" in result
+    assert "cpu" in result
+    assert "memory" in result
+    assert "processes" in result
+    assert "network" in result
+    assert result["cpu"]["user"] >= 0
+    assert result["memory"]["total_mb"] > 0
