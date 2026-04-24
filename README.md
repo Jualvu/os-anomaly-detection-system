@@ -1,5 +1,7 @@
 # Monitor Inteligente de Sistema
-
+Proyecto Final Sistemas Operativos 2
+integrantes: JulioAndres Alvarado Viquez / Luis Arturo Diaz Uceda
+Link doc: https://docs.google.com/document/d/1SEKe5GawA86Z7qmqkD6P7tn4CWQXeHNEyWpvvkvn99I/edit?usp=sharing
 Anomaly detection system that monitors OS metrics using machine learning.
 
 ## Architecture
